@@ -152,14 +152,15 @@ def from_wear(runtime):
     if not isinstance(name, str):
         name = "Pixel Buds Pro 2"
     ear = {"left": data.get("left_in_ear"), "right": data.get("right_in_ear")}
-    return levels, charging, name[:64], in_case, ear
+    settings = data.get("settings") if isinstance(data.get("settings"), dict) else {}
+    return levels, charging, name[:64], in_case, ear, settings
 
 
 def main():
     runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
     wear = from_wear(runtime)
     if wear is not None:
-        levels, charging, name, in_case, ear = wear
+        levels, charging, name, in_case, ear, settings = wear
 
         # The case has no radio: a bud inside it is the only relay for its
         # level and charging state. Keep the last known values otherwise.
@@ -193,7 +194,7 @@ def main():
             "caseStale": case_stale,
             "leftInEar": ear.get("left"),
             "rightInEar": ear.get("right"),
-            "settings": data.get("settings") if isinstance(data.get("settings"), dict) else {},
+            "settings": settings,
             "online": True,
             "name": name,
         }
