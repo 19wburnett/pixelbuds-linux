@@ -4,8 +4,13 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-Column {
+Flickable {
   id: root
+  contentWidth: width
+  contentHeight: contentColumn.implicitHeight
+  implicitHeight: contentColumn.implicitHeight
+  clip: true
+  boundsBehavior: Flickable.StopAtBounds
 
   property var strings
   property string deviceName: ""
@@ -53,7 +58,10 @@ Column {
     })
   }
 
-  spacing: Style.space(12)
+  Column {
+    id: contentColumn
+    width: root.width
+    spacing: Style.space(12)
 
   function t(key) {
     return root.strings ? root.strings.t(key) : key
@@ -439,5 +447,6 @@ Column {
         onSelected: function(value) { root.setGesture("right", value) }
       }
     }
+  }
   }
 }
