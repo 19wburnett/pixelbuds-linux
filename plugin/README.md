@@ -37,6 +37,11 @@ The Maestro channel accepts one client at a time. If a phone's Pixel Buds
 service holds it, the daemon keeps retrying and wear pausing resumes when the
 channel frees up.
 
+The popup also exposes the Maestro settings the phone app has: ANC mode,
+5-band EQ, balance, mono, volume EQ, multipoint, in-ear detection, speech
+detection, volume alerts, gestures, and the hold action for each bud. Controls
+go through `pbctl.py` to the daemon's `pixelbuds-wear.sock`.
+
 The widget also pauses on Bluetooth disconnect (buds put in the case, powered
 off, or out of range), using the shell's `Quickshell.Bluetooth` and
 `Quickshell.Services.Mpris` services. Two properties can be overridden in the

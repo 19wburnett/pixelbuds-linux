@@ -193,6 +193,7 @@ def main():
             "caseStale": case_stale,
             "leftInEar": ear.get("left"),
             "rightInEar": ear.get("right"),
+            "settings": data.get("settings") if isinstance(data.get("settings"), dict) else {},
             "online": True,
             "name": name,
         }

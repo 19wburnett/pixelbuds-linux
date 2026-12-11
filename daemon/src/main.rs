@@ -6,6 +6,11 @@
 //! Omarchy bar widget can use the same connection instead of polling pbpctrl.
 
 use std::{
+    os::unix::fs::PermissionsExt,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     path::PathBuf,
     process::Command,
     str::FromStr,
@@ -25,13 +30,26 @@ use maestro::{
         utils,
     },
     pwrpc::client::Client,
-    service::MaestroService,
+    service::{
+        MaestroService,
+        settings::{
+            AncState, EqBands, GestureControl, RegularActionTarget, SettingId, SettingValue,
+            VolumeAsymmetry,
+        },
+    },
 };
-use serde_json::json;
+use serde_json::{Value, json};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    net::{UnixListener, UnixStream},
+    sync::{mpsc, oneshot},
+};
 
 const DEFAULT_MAC: &str = "AA:BB:CC:DD:EE:FF";
 const DEVICE_NAME: &str = "Pixel Buds Pro 2";
 const STATE_NAME: &str = "pixelbuds-wear.json";
+const SOCKET_NAME: &str = "pixelbuds-wear.sock";
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(3);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const RETRY_DELAY: Duration = Duration::from_secs(2);
 const HEARTBEAT: Duration = Duration::from_secs(5);
@@ -59,6 +77,7 @@ struct Shared {
     settle_until: Option<Instant>,
     auto_paused: bool,
     mac: String,
+    settings: serde_json::Map<String, Value>,
 }
 
 impl Shared {
@@ -73,15 +92,13 @@ impl Shared {
         runtime_dir().join(STATE_NAME)
     }
 
-    fn write_state(&self) {
-        let path = self.state_path();
-        let tmp = path.with_extension("json.tmp");
+    fn state_json(&self) -> Value {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0);
 
-        let data = json!({
+        json!({
             "schema": 1,
             "event": if self.online { "update" } else { "disconnect" },
             "mac": self.mac,
@@ -98,7 +115,14 @@ impl Shared {
             "right_in_case": self.right_in_case,
             "left_in_ear": self.left_in_ear,
             "right_in_ear": self.right_in_ear,
-        });
+            "settings": Value::Object(self.settings.clone()),
+        })
+    }
+
+    fn write_state(&self) {
+        let path = self.state_path();
+        let tmp = path.with_extension("json.tmp");
+        let data = self.state_json();
 
         let Ok(bytes) = serde_json::to_vec(&data) else {
             return;
@@ -214,6 +238,222 @@ fn runtime_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/tmp"))
 }
 
+fn socket_path() -> PathBuf {
+    runtime_dir().join(SOCKET_NAME)
+}
+
+struct BrokerRequest {
+    name: String,
+    value: Option<Value>,
+    reply: oneshot::Sender<Value>,
+}
+
+async fn socket_server(tx: mpsc::Sender<BrokerRequest>, connected: Arc<AtomicBool>) {
+    let path = socket_path();
+    let _ = std::fs::remove_file(&path);
+
+    let listener = match UnixListener::bind(&path) {
+        Ok(listener) => listener,
+        Err(error) => {
+            tracing::error!(?error, "failed to bind command socket");
+            return;
+        }
+    };
+    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+
+    loop {
+        match listener.accept().await {
+            Ok((stream, _)) => {
+                let tx = tx.clone();
+                let connected = connected.clone();
+                tokio::spawn(async move {
+                    if let Err(error) = handle_client(stream, tx, connected).await {
+                        tracing::warn!(?error, "command client failed");
+                    }
+                });
+            }
+            Err(error) => {
+                tracing::warn!(?error, "command socket accept failed");
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        }
+    }
+}
+
+async fn handle_client(
+    stream: UnixStream,
+    tx: mpsc::Sender<BrokerRequest>,
+    connected: Arc<AtomicBool>,
+) -> Result<()> {
+    let (reader, mut writer) = stream.into_split();
+    let mut lines = BufReader::new(reader).lines();
+
+    while let Some(line) = lines.next_line().await? {
+        let response = if !connected.load(Ordering::Relaxed) {
+            json!({"ok": false, "error": "Pixel Buds not connected"})
+        } else { match serde_json::from_str::<Value>(&line) {
+            Ok(request) => {
+                let name = request.get("setting").and_then(Value::as_str).unwrap_or("").to_string();
+                let value = request.get("value").cloned();
+                let (reply, answer) = oneshot::channel();
+
+                match tx.send(BrokerRequest { name, value, reply }).await {
+                    Ok(()) => match tokio::time::timeout(COMMAND_TIMEOUT, answer).await {
+                        Ok(Ok(response)) => response,
+                        Ok(Err(_)) => json!({"ok": false, "error": "daemon dropped the request"}),
+                        Err(_) => json!({"ok": false, "error": "timed out"}),
+                    },
+                    Err(_) => json!({"ok": false, "error": "Pixel Buds not connected"}),
+                }
+            }
+            Err(error) => json!({"ok": false, "error": format!("invalid JSON: {error}")}),
+        } };
+
+        writer.write_all(serde_json::to_string(&response)?.as_bytes()).await?;
+        writer.write_all(b"\n").await?;
+    }
+
+    Ok(())
+}
+
+fn setting_id(name: &str) -> Result<SettingId> {
+    Ok(match name {
+        "anc" => SettingId::CurrentAncrState,
+        "eq" => SettingId::CurrentUserEq,
+        "balance" => SettingId::VolumeAsymmetry,
+        "mono" => SettingId::SumToMono,
+        "multipoint" => SettingId::MultipointEnable,
+        "ohd" => SettingId::OhdEnable,
+        "speech_detection" => SettingId::SpeechDetection,
+        "volume_eq" => SettingId::VolumeEqEnable,
+        "volume_exposure" => SettingId::VolumeExposureNotifications,
+        "gestures" => SettingId::GestureEnable,
+        "gesture_control" => SettingId::GestureControl,
+        "auto_ota" => SettingId::AutoOtaEnable,
+        other => bail!("unknown setting: {other}"),
+    })
+}
+
+fn parse_anc(value: &str) -> AncState {
+    match value {
+        "off" => AncState::Off,
+        "active" => AncState::Active,
+        "aware" => AncState::Aware,
+        "adaptive" => AncState::Adaptive,
+        _ => AncState::Unknown(-1),
+    }
+}
+
+fn parse_target(value: &str) -> RegularActionTarget {
+    match value {
+        "check-notifications" => RegularActionTarget::CheckNotifications,
+        "previous" => RegularActionTarget::PreviousTrackRepeat,
+        "next" => RegularActionTarget::NextTrack,
+        "play-pause" => RegularActionTarget::PlayPauseTrack,
+        "anc" => RegularActionTarget::AncControl,
+        "assistant" => RegularActionTarget::AssistantQuery,
+        _ => RegularActionTarget::Unknown(-1),
+    }
+}
+
+fn setting_value(name: &str, value: Value) -> Result<SettingValue> {
+    let boolean = || value.as_bool().context("expected a boolean");
+    Ok(match name {
+        "anc" => SettingValue::CurrentAncrState(parse_anc(value.as_str().unwrap_or(""))),
+        "eq" => {
+            let bands = value.as_array().context("expected five EQ bands")?;
+            if bands.len() != 5 {
+                bail!("expected five EQ bands");
+            }
+            let band = |index: usize| bands[index].as_f64().unwrap_or(0.0) as f32;
+            SettingValue::CurrentUserEq(EqBands::new(
+                band(0), band(1), band(2), band(3), band(4),
+            ))
+        }
+        "balance" => SettingValue::VolumeAsymmetry(VolumeAsymmetry::from_normalized(
+            value.as_i64().unwrap_or(0) as i32,
+        )),
+        "mono" => SettingValue::SumToMono(boolean()?),
+        "multipoint" => SettingValue::MultipointEnable(boolean()?),
+        "ohd" => SettingValue::OhdEnable(boolean()?),
+        "speech_detection" => SettingValue::SpeechDetection(boolean()?),
+        "volume_eq" => SettingValue::VolumeEqEnable(boolean()?),
+        "volume_exposure" => SettingValue::VolumeExposureNotifications(boolean()?),
+        "gestures" => SettingValue::GestureEnable(boolean()?),
+        "auto_ota" => SettingValue::AutoOtaEnable(boolean()?),
+        "gesture_control" => {
+            let left = parse_target(value.get("left").and_then(Value::as_str).unwrap_or(""));
+            let right = parse_target(value.get("right").and_then(Value::as_str).unwrap_or(""));
+            SettingValue::GestureControl(GestureControl { left, right })
+        }
+        other => bail!("unknown setting: {other}"),
+    })
+}
+
+fn setting_to_json(value: &SettingValue) -> (&'static str, Value) {
+    match value {
+        SettingValue::CurrentAncrState(x) => ("anc", json!(x.as_str())),
+        SettingValue::CurrentUserEq(x) => (
+            "eq",
+            json!([
+                x.low_bass(),
+                x.bass(),
+                x.mid(),
+                x.treble(),
+                x.upper_treble()
+            ]),
+        ),
+        SettingValue::VolumeAsymmetry(x) => ("balance", json!(x.value())),
+        SettingValue::SumToMono(x) => ("mono", json!(x)),
+        SettingValue::MultipointEnable(x) => ("multipoint", json!(x)),
+        SettingValue::OhdEnable(x) => ("ohd", json!(x)),
+        SettingValue::SpeechDetection(x) => ("speech_detection", json!(x)),
+        SettingValue::VolumeEqEnable(x) => ("volume_eq", json!(x)),
+        SettingValue::VolumeExposureNotifications(x) => ("volume_exposure", json!(x)),
+        SettingValue::GestureEnable(x) => ("gestures", json!(x)),
+        SettingValue::GestureControl(x) => (
+            "gesture_control",
+            json!({"left": x.left.as_str(), "right": x.right.as_str()}),
+        ),
+        SettingValue::AutoOtaEnable(x) => ("auto_ota", json!(x)),
+        other => ("unknown", json!(format!("{other:?}"))),
+    }
+}
+
+async fn handle_command(
+    service: &mut MaestroService,
+    shared: &mut Shared,
+    name: String,
+    value: Option<Value>,
+) -> Value {
+    if name.is_empty() {
+        return json!({"ok": true, "state": shared.state_json()});
+    }
+
+    let result = async {
+        let id = setting_id(&name)?;
+        if let Some(value) = value {
+            let setting = setting_value(&name, value)?;
+            tokio::time::timeout(COMMAND_TIMEOUT, service.write_setting(setting))
+                .await
+                .context("write timed out")??;
+        }
+        let setting = tokio::time::timeout(COMMAND_TIMEOUT, service.read_setting_var(id))
+            .await
+            .context("read timed out")??;
+        let (name, value) = setting_to_json(&setting);
+        shared.settings.insert(name.to_string(), value.clone());
+        shared.write_state();
+        Ok::<Value, anyhow::Error>(json!({"ok": true, "setting": name, "value": value}))
+    }
+    .await;
+
+    match result {
+        Ok(response) => response,
+        Err(error) => json!({"ok": false, "error": error.to_string()}),
+    }
+}
+
 fn bud_address() -> Result<Address> {
     let value = std::env::var("PIXELBUDS_MAC").unwrap_or_else(|_| DEFAULT_MAC.to_owned());
     Address::from_str(&value).with_context(|| format!("invalid Pixel Buds address: {value}"))
@@ -234,6 +474,10 @@ async fn main() -> Result<()> {
     let mut shared = Shared::new(address.to_string());
     shared.write_state();
 
+    let (command_tx, mut command_rx) = mpsc::channel(8);
+    let connected = Arc::new(AtomicBool::new(false));
+    tokio::spawn(socket_server(command_tx, connected.clone()));
+
     let profile = Profile {
         uuid: maestro::UUID,
         role: Some(Role::Client),
@@ -249,11 +493,12 @@ async fn main() -> Result<()> {
 
     loop {
         tracing::info!("connecting to {}", address);
-        match run_connection(&device, &mut shared, &mut profile).await {
+        match run_connection(&device, &mut shared, &mut profile, &mut command_rx, &connected).await {
             Ok(()) => tracing::info!("connection ended"),
             Err(error) => tracing::warn!(?error, "connection failed"),
         }
 
+        connected.store(false, Ordering::Relaxed);
         shared.online = false;
         shared.write_state();
         tokio::time::sleep(RETRY_DELAY).await;
@@ -264,6 +509,8 @@ async fn run_connection(
     device: &Device,
     shared: &mut Shared,
     profile: &mut ProfileHandle,
+    commands: &mut mpsc::Receiver<BrokerRequest>,
+    connected: &AtomicBool,
 ) -> Result<()> {
     let stream = connect_maestro_rfcomm(device, profile).await?;
     let stream = Codec::new().wrap(stream);
@@ -278,10 +525,12 @@ async fn run_connection(
 
     shared.online = true;
     shared.write_state();
+    connected.store(true, Ordering::Relaxed);
     tracing::info!("connected; listening for wear events");
 
-    let run = client.run();
-    tokio::pin!(run);
+    // The client task drives all Maestro I/O. Keeping it separate means a
+    // command RPC can wait for its reply without starving the connection.
+    let mut client_task = tokio::spawn(async move { client.run().await });
     let mut heartbeat = tokio::time::interval(HEARTBEAT);
     let mut failures = 0u32;
 
@@ -302,9 +551,12 @@ async fn run_connection(
 
         loop {
             tokio::select! {
-                result = &mut run => {
-                    result.context("Maestro client failed")?;
-                    bail!("Maestro client ended");
+                result = &mut client_task => {
+                    match result {
+                        Ok(Ok(())) => bail!("Maestro client ended"),
+                        Ok(Err(error)) => return Err(error).context("Maestro client failed"),
+                        Err(error) => return Err(error).context("Maestro client task failed"),
+                    }
                 }
                 message = runtime_stream.next() => {
                     match message {
@@ -342,6 +594,12 @@ async fn run_connection(
                             tokio::time::sleep(RESUBSCRIBE_DELAY).await;
                             continue 'resubscribe;
                         }
+                    }
+                }
+                command = commands.recv() => {
+                    if let Some(BrokerRequest { name, value, reply }) = command {
+                        let response = handle_command(&mut service, shared, name, value).await;
+                        let _ = reply.send(response);
                     }
                 }
                 _ = heartbeat.tick() => shared.write_state(),

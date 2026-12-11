@@ -16,6 +16,22 @@ The plugin is installed at
 The daemon binary is installed at `~/.local/bin/pixelbuds-wear` and runs as
 the `pixelbuds-wear.service` systemd user unit.
 
+## Control socket
+
+The daemon also listens on `$XDG_RUNTIME_DIR/pixelbuds-wear.sock` so the
+widget can change settings over the same Maestro connection. Requests are one
+JSON object per line:
+
+```sh
+plugin/pbctl.py '{"setting": "anc"}'                    # read
+plugin/pbctl.py '{"setting": "anc", "value": "aware"}'  # write
+plugin/pbctl.py '{}'                                    # state snapshot
+```
+
+Supported settings: `anc`, `eq`, `balance`, `mono`, `multipoint`, `ohd`,
+`speech_detection`, `volume_eq`, `volume_exposure`, `gestures`,
+`gesture_control`, `auto_ota`.
+
 ## Install
 
 ```sh

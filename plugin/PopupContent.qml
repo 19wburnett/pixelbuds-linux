@@ -19,6 +19,39 @@ Column {
   property bool rightCharging: false
   property bool leftInCase: false
   property bool rightInCase: false
+  property var settings: ({})
+
+  signal setSetting(string name, var value)
+
+  readonly property var s: root.settings || ({})
+  readonly property var eq: Array.isArray(root.s.eq) ? root.s.eq : [0, 0, 0, 0, 0]
+  readonly property var gestureLeft: root.s.gesture_control ? String(root.s.gesture_control.left || "anc") : "anc"
+  readonly property var gestureRight: root.s.gesture_control ? String(root.s.gesture_control.right || "anc") : "anc"
+
+  readonly property var ancOptions: [
+    { value: "active", label: "ANC" },
+    { value: "aware", label: root.t("aware") },
+    { value: "adaptive", label: root.t("adaptive") },
+    { value: "off", label: root.t("off") }
+  ]
+  readonly property var gestureOptions: [
+    { value: "anc", label: "ANC" },
+    { value: "assistant", label: root.t("assistant") }
+  ]
+
+  function boolOf(key) { return root.s[key] === true }
+  function eqValue(index) { return Number(root.eq[index] || 0) }
+  function setEqBand(index, value) {
+    var next = []
+    for (var i = 0; i < 5; i++) next.push(i === index ? value : root.eqValue(i))
+    root.setSetting("eq", next)
+  }
+  function setGesture(side, value) {
+    root.setSetting("gesture_control", {
+      left: side === "left" ? value : root.gestureLeft,
+      right: side === "right" ? value : root.gestureRight
+    })
+  }
 
   spacing: Style.space(12)
 
@@ -247,6 +280,163 @@ Column {
             elide: Text.ElideRight
           }
         }
+      }
+    }
+  }
+
+  SectionLabel { title: root.t("sound") }
+
+  SegmentedRow {
+    options: root.ancOptions
+    current: String(root.s.anc || "")
+    onSelected: function(value) { root.setSetting("anc", value) }
+  }
+
+  SliderRow {
+    label: root.t("lowBass")
+    from: -6
+    to: 6
+    stepSize: 0.5
+    decimals: 1
+    value: root.eqValue(0)
+    onCommitted: function(value) { root.setEqBand(0, value) }
+  }
+
+  SliderRow {
+    label: root.t("bass")
+    from: -6
+    to: 6
+    stepSize: 0.5
+    decimals: 1
+    value: root.eqValue(1)
+    onCommitted: function(value) { root.setEqBand(1, value) }
+  }
+
+  SliderRow {
+    label: root.t("mid")
+    from: -6
+    to: 6
+    stepSize: 0.5
+    decimals: 1
+    value: root.eqValue(2)
+    onCommitted: function(value) { root.setEqBand(2, value) }
+  }
+
+  SliderRow {
+    label: root.t("treble")
+    from: -6
+    to: 6
+    stepSize: 0.5
+    decimals: 1
+    value: root.eqValue(3)
+    onCommitted: function(value) { root.setEqBand(3, value) }
+  }
+
+  SliderRow {
+    label: root.t("upperTreble")
+    from: -6
+    to: 6
+    stepSize: 0.5
+    decimals: 1
+    value: root.eqValue(4)
+    onCommitted: function(value) { root.setEqBand(4, value) }
+  }
+
+  ToggleRow {
+    label: root.t("mono")
+    checked: root.boolOf("mono")
+    onToggled: function(value) { root.setSetting("mono", value) }
+  }
+
+  ToggleRow {
+    label: root.t("volumeEq")
+    checked: root.boolOf("volume_eq")
+    onToggled: function(value) { root.setSetting("volume_eq", value) }
+  }
+
+  SliderRow {
+    label: root.t("balance")
+    from: -100
+    to: 100
+    stepSize: 5
+    decimals: 0
+    value: Number(root.s.balance || 0)
+    onCommitted: function(value) { root.setSetting("balance", Math.round(value)) }
+  }
+
+  SectionLabel { title: root.t("controls") }
+
+  ToggleRow {
+    label: root.t("inEarDetection")
+    checked: root.boolOf("ohd")
+    onToggled: function(value) { root.setSetting("ohd", value) }
+  }
+
+  ToggleRow {
+    label: root.t("multipoint")
+    checked: root.boolOf("multipoint")
+    onToggled: function(value) { root.setSetting("multipoint", value) }
+  }
+
+  ToggleRow {
+    label: root.t("speechDetection")
+    checked: root.boolOf("speech_detection")
+    onToggled: function(value) { root.setSetting("speech_detection", value) }
+  }
+
+  ToggleRow {
+    label: root.t("volumeAlerts")
+    checked: root.boolOf("volume_exposure")
+    onToggled: function(value) { root.setSetting("volume_exposure", value) }
+  }
+
+  ToggleRow {
+    label: root.t("gestures")
+    checked: root.boolOf("gestures")
+    onToggled: function(value) { root.setSetting("gestures", value) }
+  }
+
+  Row {
+    width: parent.width
+    spacing: Style.space(8)
+
+    Column {
+      width: (parent.width - parent.spacing) / 2
+      spacing: Style.space(3)
+
+      Text {
+        textFormat: Text.PlainText
+        text: root.t("holdLeft")
+        color: Util.alpha(Commons.Color.popups.text, 0.8)
+        font.family: Style.font.family
+        font.pixelSize: Style.font.bodySmall
+      }
+
+      SegmentedRow {
+        width: parent.width
+        options: root.gestureOptions
+        current: root.gestureLeft
+        onSelected: function(value) { root.setGesture("left", value) }
+      }
+    }
+
+    Column {
+      width: (parent.width - parent.spacing) / 2
+      spacing: Style.space(3)
+
+      Text {
+        textFormat: Text.PlainText
+        text: root.t("holdRight")
+        color: Util.alpha(Commons.Color.popups.text, 0.8)
+        font.family: Style.font.family
+        font.pixelSize: Style.font.bodySmall
+      }
+
+      SegmentedRow {
+        width: parent.width
+        options: root.gestureOptions
+        current: root.gestureRight
+        onSelected: function(value) { root.setGesture("right", value) }
       }
     }
   }

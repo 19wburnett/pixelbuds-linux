@@ -22,6 +22,8 @@ BarWidget {
   property bool rightCharging: false
   property bool caseCharging: false
   property bool caseStale: false
+  property var settings: ({})
+  property var commandQueue: []
   property bool leftInCase: false
   property bool rightInCase: false
   property bool caseInCase: false
@@ -121,6 +123,7 @@ BarWidget {
     root.rightCharging = parsed.rightCharging === true
     root.caseCharging = parsed.caseCharging === true
     root.caseStale = parsed.caseStale === true
+    root.settings = (parsed.settings && typeof parsed.settings === "object") ? parsed.settings : ({})
     root.leftInCase = parsed.leftInCase === true
     root.rightInCase = parsed.rightInCase === true
     root.caseInCase = parsed.caseInCase === true
@@ -139,6 +142,7 @@ BarWidget {
     root.rightCharging = false
     root.caseCharging = false
     root.caseStale = false
+    root.settings = ({})
     root.leftInCase = false
     root.rightInCase = false
     root.caseInCase = false
@@ -149,6 +153,23 @@ BarWidget {
   }
 
   function close() { root.popupOpen = false }
+
+  function setSetting(name, value) {
+    var next = {}
+    for (var key in root.settings) next[key] = root.settings[key]
+    next[name] = value
+    root.settings = next
+
+    root.commandQueue.push({ setting: name, value: value })
+    root.runNextCommand()
+  }
+
+  function runNextCommand() {
+    if (commandProc.running || root.commandQueue.length === 0) return
+    var command = root.commandQueue.shift()
+    commandProc.pending = JSON.stringify(command)
+    commandProc.running = true
+  }
 
   Component.onCompleted: root.poll()
 
@@ -167,6 +188,23 @@ BarWidget {
       onStreamFinished: root.applyState(text)
     }
     onExited: function(code) { if (code !== 0) root.clearState() }
+  }
+
+  Process {
+    id: commandProc
+    property string pending: "{}"
+    command: ["/usr/bin/python3", root.pluginDir + "/pbctl.py", pending]
+    stdout: StdioCollector { waitForEnd: true }
+    onExited: function(code) {
+      root.runNextCommand()
+      commandPoll.restart()
+    }
+  }
+
+  Timer {
+    id: commandPoll
+    interval: 500
+    onTriggered: root.poll()
   }
 
   WidgetButton {
@@ -258,6 +296,8 @@ BarWidget {
       rightCharging: root.rightCharging
       leftInCase: root.leftInCase
       rightInCase: root.rightInCase
+      settings: root.settings
+      onSetSetting: function(name, value) { root.setSetting(name, value) }
     }
   }
 }
