@@ -171,6 +171,18 @@ BarWidget {
     commandProc.running = true
   }
 
+  function refreshSettings() {
+    var names = [
+      "anc", "eq", "balance", "mono", "multipoint", "ohd",
+      "speech_detection", "volume_eq", "volume_exposure", "gestures",
+      "gesture_control"
+    ]
+    for (var i = 0; i < names.length; i++) root.commandQueue.push({ setting: names[i] })
+    root.runNextCommand()
+  }
+
+  onPopupOpenChanged: if (root.popupOpen) root.refreshSettings()
+
   Component.onCompleted: root.poll()
 
   Timer {
