@@ -53,7 +53,10 @@ BarWidget {
     root.budsWereConnected = root.budsConnected
   }
 
-  Component.onCompleted: root.budsWereConnected = root.budsConnected
+  Component.onCompleted: {
+    root.budsWereConnected = root.budsConnected
+    root.poll()
+  }
 
   function pauseMedia() {
     var players = Mpris.players ? Mpris.players.values : []
@@ -182,8 +185,6 @@ BarWidget {
   }
 
   onPopupOpenChanged: if (root.popupOpen) root.refreshSettings()
-
-  Component.onCompleted: root.poll()
 
   Timer {
     interval: 5000

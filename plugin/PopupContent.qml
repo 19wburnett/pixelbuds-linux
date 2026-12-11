@@ -58,11 +58,6 @@ Flickable {
     })
   }
 
-  Column {
-    id: contentColumn
-    width: root.width
-    spacing: Style.space(12)
-
   function t(key) {
     return root.strings ? root.strings.t(key) : key
   }
@@ -73,6 +68,11 @@ Flickable {
     if (level <= 35) return Commons.Color.warning
     return Commons.Color.accent
   }
+
+  Column {
+    id: contentColumn
+    width: root.width
+    spacing: Style.space(12)
 
   // Header: device name + connection status
   Item {
