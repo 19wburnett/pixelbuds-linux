@@ -292,7 +292,7 @@ Flickable {
     }
   }
 
-  SectionLabel { title: root.t("sound") }
+  AccordionSection { title: root.t("sound")
 
   SegmentedRow {
     options: root.ancOptions
@@ -372,7 +372,9 @@ Flickable {
     onCommitted: function(value) { root.setSetting("balance", Math.round(value)) }
   }
 
-  SectionLabel { title: root.t("controls") }
+  }
+
+  AccordionSection { title: root.t("controls")
 
   ToggleRow {
     label: root.t("inEarDetection")
@@ -447,6 +449,7 @@ Flickable {
         onSelected: function(value) { root.setGesture("right", value) }
       }
     }
+  }
   }
   }
 }
