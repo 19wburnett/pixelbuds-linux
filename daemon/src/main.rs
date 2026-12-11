@@ -26,12 +26,12 @@ use futures::StreamExt;
 use maestro::{
     protocol::{
         codec::Codec,
-        types::{OobeAction, RuntimeInfo},
+        types::{HardwareInfo, OobeAction, RuntimeInfo, SoftwareInfo},
         utils,
     },
     pwrpc::client::Client,
     service::{
-        MaestroService,
+        DosimeterService, MaestroService,
         settings::{
             AncState, EqBands, GestureControl, RegularActionTarget, SettingId, SettingValue,
             VolumeAsymmetry,
@@ -78,13 +78,41 @@ struct Shared {
     auto_paused: bool,
     mac: String,
     settings: serde_json::Map<String, Value>,
+    behavior: serde_json::Map<String, Value>,
+    software: Option<Value>,
+    hardware: Option<Value>,
+    history: Vec<Value>,
+    history_last: Option<Instant>,
+    wellness: Option<Value>,
 }
 
 impl Shared {
     fn new(mac: String) -> Self {
         Self {
             mac,
+            behavior: load_behavior(),
             ..Default::default()
+        }
+    }
+
+    fn behavior_bool(&self, key: &str, fallback: bool) -> bool {
+        self.behavior
+            .get(key)
+            .and_then(Value::as_bool)
+            .unwrap_or(fallback)
+    }
+
+    fn save_behavior(&self) {
+        let path = config_path();
+        let tmp = path.with_extension("json.tmp");
+        let Ok(bytes) = serde_json::to_vec(&Value::Object(self.behavior.clone())) else {
+            return;
+        };
+        if std::fs::create_dir_all(config_path().parent().unwrap_or(&path)).is_err() {
+            return;
+        }
+        if std::fs::write(&tmp, bytes).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
         }
     }
 
@@ -93,10 +121,7 @@ impl Shared {
     }
 
     fn state_json(&self) -> Value {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
+        let now = now_ms();
 
         json!({
             "schema": 1,
@@ -116,6 +141,11 @@ impl Shared {
             "left_in_ear": self.left_in_ear,
             "right_in_ear": self.right_in_ear,
             "settings": Value::Object(self.settings.clone()),
+            "behavior": Value::Object(self.behavior.clone()),
+            "software": self.software,
+            "hardware": self.hardware,
+            "history": self.history,
+            "wellness": self.wellness,
         })
     }
 
@@ -159,6 +189,18 @@ impl Shared {
                 }
             }
         }
+
+        if self
+            .history_last
+            .is_none_or(|last| last.elapsed() >= Duration::from_secs(60))
+        {
+            self.history_last = Some(Instant::now());
+            self.history
+                .push(json!([now_ms(), self.left, self.right, self.case]));
+            if self.history.len() > 120 {
+                self.history.remove(0);
+            }
+        }
     }
 
     fn apply_action(&mut self, action: OobeAction) {
@@ -194,12 +236,37 @@ impl Shared {
         if in_ear {
             if self.auto_paused {
                 self.auto_paused = false;
-                self.resume_media();
+                if self.behavior_bool("resume_on_insert", true) {
+                    self.resume_media();
+                }
+                if self.behavior_bool("mute_on_removal", false) {
+                    self.set_mic_muted(false);
+                }
             }
         } else if was_in_ear {
             self.auto_paused = true;
             self.pause_media();
+            if self.behavior_bool("mute_on_removal", false) {
+                self.set_mic_muted(true);
+            }
+            if self.behavior_bool("lock_on_removal", false) {
+                self.lock_screen();
+            }
         }
+    }
+
+    fn set_mic_muted(&self, muted: bool) {
+        let _ = Command::new("wpctl")
+            .args([
+                "set-mute",
+                "@DEFAULT_AUDIO_SOURCE@",
+                if muted { "1" } else { "0" },
+            ])
+            .spawn();
+    }
+
+    fn lock_screen(&self) {
+        let _ = Command::new("omarchy").args(["system", "lock"]).spawn();
     }
 
     fn resume_media(&mut self) {
@@ -240,6 +307,39 @@ fn runtime_dir() -> PathBuf {
 
 fn socket_path() -> PathBuf {
     runtime_dir().join(SOCKET_NAME)
+}
+
+fn config_path() -> PathBuf {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
+        .unwrap_or_else(|| PathBuf::from("/tmp"));
+    base.join("pixelbuds-wear").join("behavior.json")
+}
+
+fn load_behavior() -> serde_json::Map<String, Value> {
+    let mut behavior = serde_json::Map::new();
+    behavior.insert("resume_on_insert".to_owned(), json!(true));
+    behavior.insert("mute_on_removal".to_owned(), json!(false));
+    behavior.insert("lock_on_removal".to_owned(), json!(false));
+
+    if let Ok(text) = std::fs::read_to_string(config_path()) {
+        if let Ok(Value::Object(saved)) = serde_json::from_str::<Value>(&text) {
+            for (key, value) in saved {
+                if behavior.contains_key(&key) {
+                    behavior.insert(key, value);
+                }
+            }
+        }
+    }
+    behavior
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 struct BrokerRequest {
@@ -420,14 +520,103 @@ fn setting_to_json(value: &SettingValue) -> (&'static str, Value) {
     }
 }
 
+fn software_json(info: SoftwareInfo) -> Value {
+    let mut case = String::new();
+    let mut left = String::new();
+    let mut right = String::new();
+
+    if let Some(firmware) = info.firmware {
+        if let Some(version) = firmware.case {
+            case = version.version_string;
+        }
+        if let Some(version) = firmware.left {
+            left = version.version_string;
+        }
+        if let Some(version) = firmware.right {
+            right = version.version_string;
+        }
+    }
+
+    json!({"case": case, "left": left, "right": right})
+}
+
+fn hardware_json(info: HardwareInfo) -> Value {
+    let mut case = String::new();
+    let mut left = String::new();
+    let mut right = String::new();
+
+    if let Some(serials) = info.serial_number {
+        case = serials.case;
+        left = serials.left;
+        right = serials.right;
+    }
+
+    json!({"case": case, "left": left, "right": right})
+}
+
+async fn refresh_device_info(service: &mut MaestroService, shared: &mut Shared) {
+    if let Ok(Ok(info)) = tokio::time::timeout(COMMAND_TIMEOUT, service.get_software_info()).await {
+        shared.software = Some(software_json(info));
+    }
+    if let Ok(Ok(info)) = tokio::time::timeout(COMMAND_TIMEOUT, service.get_hardware_info()).await {
+        shared.hardware = Some(hardware_json(info));
+    }
+    shared.write_state();
+}
+
+async fn measure_wellness(dosimeter: &mut DosimeterService) -> Result<Value> {
+    let mut db = None;
+    let mut call = dosimeter
+        .subscribe_to_live_db()
+        .context("live level subscribe failed")?;
+    let reading = tokio::time::timeout(Duration::from_secs(4), async {
+        call.stream().next().await
+    })
+    .await;
+    if let Ok(Some(Ok(message))) = reading {
+        if message.intensity > 0.0 {
+            let value = (message.intensity.log10() * 10.0) as f64;
+            db = Some((value * 10.0).round() / 10.0);
+        }
+    }
+    let _ = call.cancel_and_wait().await;
+
+    Ok(json!({"db": db}))
+}
+
 async fn handle_command(
     service: &mut MaestroService,
+    dosimeter: &mut DosimeterService,
     shared: &mut Shared,
     name: String,
     value: Option<Value>,
 ) -> Value {
     if name.is_empty() {
         return json!({"ok": true, "state": shared.state_json()});
+    }
+
+    if name == "dosimeter" {
+        return match measure_wellness(dosimeter).await {
+            Ok(wellness) => {
+                shared.wellness = Some(wellness.clone());
+                shared.write_state();
+                json!({"ok": true, "wellness": wellness})
+            }
+            Err(error) => json!({"ok": false, "error": error.to_string()}),
+        };
+    }
+
+    if matches!(
+        name.as_str(),
+        "resume_on_insert" | "mute_on_removal" | "lock_on_removal"
+    ) {
+        if let Some(value) = value {
+            shared.behavior.insert(name.clone(), value);
+            shared.save_behavior();
+        }
+        let current = shared.behavior.get(&name).cloned().unwrap_or(json!(false));
+        shared.write_state();
+        return json!({"ok": true, "setting": name, "value": current});
     }
 
     let result = async {
@@ -521,6 +710,7 @@ async fn run_connection(
         .await
         .context("failed to resolve Maestro channel")?;
 
+    let mut dosimeter = DosimeterService::new(handle.clone(), channel);
     let mut service = MaestroService::new(handle, channel);
 
     shared.online = true;
@@ -531,6 +721,7 @@ async fn run_connection(
     // The client task drives all Maestro I/O. Keeping it separate means a
     // command RPC can wait for its reply without starving the connection.
     let mut client_task = tokio::spawn(async move { client.run().await });
+    refresh_device_info(&mut service, shared).await;
     let mut heartbeat = tokio::time::interval(HEARTBEAT);
     let mut failures = 0u32;
 
@@ -598,7 +789,7 @@ async fn run_connection(
                 }
                 command = commands.recv() => {
                     if let Some(BrokerRequest { name, value, reply }) = command {
-                        let response = handle_command(&mut service, shared, name, value).await;
+                        let response = handle_command(&mut service, &mut dosimeter, shared, name, value).await;
                         let _ = reply.send(response);
                     }
                 }

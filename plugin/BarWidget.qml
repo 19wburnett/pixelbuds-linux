@@ -23,6 +23,13 @@ BarWidget {
   property bool caseCharging: false
   property bool caseStale: false
   property var settings: ({})
+  property var behavior: ({})
+  property var software: ({})
+  property var hardware: ({})
+  property var history: []
+  property var wellness: ({})
+  property bool leftInEar: false
+  property bool rightInEar: false
   property var commandQueue: []
   property bool leftInCase: false
   property bool rightInCase: false
@@ -127,6 +134,13 @@ BarWidget {
     root.caseCharging = parsed.caseCharging === true
     root.caseStale = parsed.caseStale === true
     root.settings = (parsed.settings && typeof parsed.settings === "object") ? parsed.settings : ({})
+    root.behavior = (parsed.behavior && typeof parsed.behavior === "object") ? parsed.behavior : ({})
+    root.software = (parsed.software && typeof parsed.software === "object") ? parsed.software : ({})
+    root.hardware = (parsed.hardware && typeof parsed.hardware === "object") ? parsed.hardware : ({})
+    root.history = Array.isArray(parsed.history) ? parsed.history : []
+    root.wellness = (parsed.wellness && typeof parsed.wellness === "object") ? parsed.wellness : ({})
+    root.leftInEar = parsed.leftInEar === true
+    root.rightInEar = parsed.rightInEar === true
     root.leftInCase = parsed.leftInCase === true
     root.rightInCase = parsed.rightInCase === true
     root.caseInCase = parsed.caseInCase === true
@@ -146,6 +160,13 @@ BarWidget {
     root.caseCharging = false
     root.caseStale = false
     root.settings = ({})
+    root.behavior = ({})
+    root.software = ({})
+    root.hardware = ({})
+    root.history = []
+    root.wellness = ({})
+    root.leftInEar = false
+    root.rightInEar = false
     root.leftInCase = false
     root.rightInCase = false
     root.caseInCase = false
@@ -309,7 +330,14 @@ BarWidget {
       rightCharging: root.rightCharging
       leftInCase: root.leftInCase
       rightInCase: root.rightInCase
+      leftInEar: root.leftInEar
+      rightInEar: root.rightInEar
       settings: root.settings
+      behavior: root.behavior
+      software: root.software
+      hardware: root.hardware
+      history: root.history
+      wellness: root.wellness
       onSetSetting: function(name, value) { root.setSetting(name, value) }
     }
   }

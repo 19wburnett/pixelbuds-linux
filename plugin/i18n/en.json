@@ -34,5 +34,18 @@
   "volumeAlerts": "Volume alerts",
   "gestures": "Gestures",
   "holdLeft": "Hold left",
-  "holdRight": "Hold right"
+  "holdRight": "Hold right",
+  "inEar": "In ear",
+  "device": "Device",
+  "wellness": "Wellness",
+  "measure": "Measure",
+  "liveDb": "Live level: %1 dB",
+  "noReading": "No reading yet",
+  "firmware": "FW",
+  "serial": "SN",
+  "history": "History",
+  "historyEmpty": "Collecting battery history…",
+  "resumeOnInsert": "Resume when inserted",
+  "muteOnRemoval": "Mute mic on removal",
+  "lockOnRemoval": "Lock screen on removal"
 }

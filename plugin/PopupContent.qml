@@ -24,7 +24,14 @@ Flickable {
   property bool rightCharging: false
   property bool leftInCase: false
   property bool rightInCase: false
+  property bool leftInEar: false
+  property bool rightInEar: false
   property var settings: ({})
+  property var behavior: ({})
+  property var software: ({})
+  property var hardware: ({})
+  property var history: []
+  property var wellness: ({})
 
   signal setSetting(string name, var value)
 
@@ -45,6 +52,9 @@ Flickable {
   ]
 
   function boolOf(key) { return root.s[key] === true }
+  function behaviorBool(key, fallback) {
+    return root.behavior[key] === undefined ? fallback : root.behavior[key] === true
+  }
   function eqValue(index) { return Number(root.eq[index] || 0) }
   function setEqBand(index, value) {
     var next = []
@@ -146,14 +156,16 @@ Flickable {
           label: root.t("leftShort"),
           level: root.leftLevel,
           charging: root.leftCharging,
-          inCase: root.leftInCase
+          inCase: root.leftInCase,
+          inEar: root.leftInEar
         },
         {
           kind: "right",
           label: root.t("rightShort"),
           level: root.rightLevel,
           charging: root.rightCharging,
-          inCase: root.rightInCase
+          inCase: root.rightInCase,
+          inEar: root.rightInEar
         }
       ]
 
@@ -166,6 +178,7 @@ Flickable {
           if (modelData.stale && hasLevel) return root.t("lastSeen")
           if (modelData.charging && hasLevel) return root.t("charging")
           if (modelData.inCase) return root.t("inCase")
+          if (modelData.inEar) return root.t("inEar")
           if (!hasLevel) return root.t("unknown")
           return ""
         }
@@ -406,6 +419,24 @@ Flickable {
     onToggled: function(value) { root.setSetting("gestures", value) }
   }
 
+  ToggleRow {
+    label: root.t("resumeOnInsert")
+    checked: root.behaviorBool("resume_on_insert", true)
+    onToggled: function(value) { root.setSetting("resume_on_insert", value) }
+  }
+
+  ToggleRow {
+    label: root.t("muteOnRemoval")
+    checked: root.behaviorBool("mute_on_removal", false)
+    onToggled: function(value) { root.setSetting("mute_on_removal", value) }
+  }
+
+  ToggleRow {
+    label: root.t("lockOnRemoval")
+    checked: root.behaviorBool("lock_on_removal", false)
+    onToggled: function(value) { root.setSetting("lock_on_removal", value) }
+  }
+
   Row {
     width: parent.width
     spacing: Style.space(8)
@@ -450,6 +481,101 @@ Flickable {
       }
     }
   }
+  }
+
+  AccordionSection {
+    title: root.t("wellness")
+
+    ActionButton {
+      label: root.t("measure")
+      onClicked: root.setSetting("dosimeter", true)
+    }
+
+    Text {
+      width: parent.width
+      textFormat: Text.PlainText
+      text: (root.wellness.db === undefined || root.wellness.db === null)
+        ? root.t("noReading")
+        : root.t("liveDb").arg(Number(root.wellness.db).toFixed(1))
+      color: Util.alpha(Commons.Color.popups.text, 0.8)
+      font.family: Style.font.family
+      font.pixelSize: Style.font.bodySmall
+      wrapMode: Text.Wrap
+    }
+  }
+
+  AccordionSection {
+    title: root.t("device")
+
+    Repeater {
+      model: [
+        { label: root.t("caseShort"), fw: root.software.case, sn: root.hardware.case },
+        { label: root.t("leftShort"), fw: root.software.left, sn: root.hardware.left },
+        { label: root.t("rightShort"), fw: root.software.right, sn: root.hardware.right }
+      ]
+
+      delegate: Text {
+        required property var modelData
+        width: parent.width
+        textFormat: Text.PlainText
+        text: modelData.label + "  ·  " + root.t("firmware") + " " + (modelData.fw || "—")
+          + "  ·  " + root.t("serial") + " " + (modelData.sn || "—")
+        color: Util.alpha(Commons.Color.popups.text, 0.8)
+        font.family: Style.font.family
+        font.pixelSize: Style.font.bodySmall
+        elide: Text.ElideRight
+      }
+    }
+  }
+
+  AccordionSection {
+    title: root.t("history")
+
+    Canvas {
+      id: historyCanvas
+      width: parent.width
+      height: Style.space(64)
+
+      onPaint: {
+        var ctx = getContext("2d")
+        ctx.clearRect(0, 0, width, height)
+
+        var points = root.history || []
+        if (points.length < 2) {
+          ctx.fillStyle = String(Util.alpha(Commons.Color.popups.text, 0.4))
+          ctx.font = "11px sans-serif"
+          ctx.fillText(root.t("historyEmpty"), 2, height / 2)
+          return
+        }
+
+        function draw(index, color) {
+          ctx.beginPath()
+          var started = false
+          for (var i = 0; i < points.length; i++) {
+            var value = points[i][index]
+            if (value === null || value === undefined) continue
+            var x = (i / (points.length - 1)) * width
+            var y = height - Math.max(0, Math.min(100, value)) / 100 * height
+            if (started) ctx.lineTo(x, y)
+            else { ctx.moveTo(x, y); started = true }
+          }
+          if (started) {
+            ctx.strokeStyle = color
+            ctx.lineWidth = 1.5
+            ctx.stroke()
+          }
+        }
+
+        draw(1, String(Commons.Color.accent))
+        draw(2, String(Commons.Color.accent))
+        draw(3, String(Commons.Color.warning))
+      }
+    }
+
+    Connections {
+      target: root
+      function onHistoryChanged() { historyCanvas.requestPaint() }
+    }
   }
   }
 }
