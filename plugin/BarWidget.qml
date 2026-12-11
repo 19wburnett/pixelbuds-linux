@@ -22,6 +22,7 @@ BarWidget {
   property bool rightCharging: false
   property bool caseCharging: false
   property bool caseStale: false
+  property bool channelBusy: false
   property var settings: ({})
   property var behavior: ({})
   property var software: ({})
@@ -100,7 +101,7 @@ BarWidget {
 
   readonly property string tipText: {
     if (!root.hasData) return ""
-    if (!root.online) return strings.t("tooltipOffline")
+    if (!root.online) return root.channelBusy ? strings.t("tooltipBusy") : strings.t("tooltipOffline")
     return strings.t("tooltip")
       .arg(root.pct(root.leftLevel) + root.chargingText(root.leftLevel, root.leftCharging, root.leftInCase))
       .arg(root.pct(root.rightLevel) + root.chargingText(root.rightLevel, root.rightCharging, root.rightInCase))
@@ -133,6 +134,7 @@ BarWidget {
     root.rightCharging = parsed.rightCharging === true
     root.caseCharging = parsed.caseCharging === true
     root.caseStale = parsed.caseStale === true
+    root.channelBusy = parsed.channelBusy === true
     root.settings = (parsed.settings && typeof parsed.settings === "object") ? parsed.settings : ({})
     root.behavior = (parsed.behavior && typeof parsed.behavior === "object") ? parsed.behavior : ({})
     root.software = (parsed.software && typeof parsed.software === "object") ? parsed.software : ({})
@@ -159,6 +161,7 @@ BarWidget {
     root.rightCharging = false
     root.caseCharging = false
     root.caseStale = false
+    root.channelBusy = false
     root.settings = ({})
     root.behavior = ({})
     root.software = ({})
@@ -333,6 +336,7 @@ BarWidget {
       leftInEar: root.leftInEar
       rightInEar: root.rightInEar
       settings: root.settings
+      channelBusy: root.channelBusy
       behavior: root.behavior
       software: root.software
       hardware: root.hardware

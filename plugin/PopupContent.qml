@@ -26,6 +26,7 @@ Flickable {
   property bool rightInCase: false
   property bool leftInEar: false
   property bool rightInEar: false
+  property bool channelBusy: false
   property var settings: ({})
   property var behavior: ({})
   property var software: ({})
@@ -115,14 +116,17 @@ Flickable {
         height: Style.space(6)
         radius: width / 2
         anchors.verticalCenter: parent.verticalCenter
-        color: root.online ? Commons.Color.accent : Commons.Color.urgent
+        color: root.online ? Commons.Color.accent
+          : (root.channelBusy ? Commons.Color.warning : Commons.Color.urgent)
       }
 
       Text {
         anchors.verticalCenter: parent.verticalCenter
         textFormat: Text.PlainText
-        text: root.online ? root.t("connected") : root.t("disconnected")
-        color: root.online ? Util.alpha(Commons.Color.popups.text, 0.7) : Commons.Color.urgent
+        text: root.online ? root.t("connected")
+          : (root.channelBusy ? root.t("busy") : root.t("disconnected"))
+        color: root.online ? Util.alpha(Commons.Color.popups.text, 0.7)
+          : (root.channelBusy ? Commons.Color.warning : Commons.Color.urgent)
         font.family: Style.font.family
         font.pixelSize: Style.font.caption
       }

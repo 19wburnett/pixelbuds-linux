@@ -134,7 +134,11 @@ def from_wear(runtime):
             data = json.load(handle)
     except (OSError, ValueError):
         return None
-    if not isinstance(data, dict) or data.get("online") is not True:
+    if not isinstance(data, dict):
+        return None
+    online = data.get("online") is True
+    busy = data.get("channel_busy") is True
+    if not online and not busy:
         return None
 
     levels, charging, in_case = {}, {}, {}
@@ -145,7 +149,7 @@ def from_wear(runtime):
             charging[key] = data.get(key + "_charging") is True
         in_case[key] = data.get(key + "_in_case") is True
     in_case["case"] = False
-    if not levels:
+    if not levels and online:
         return None
 
     name = data.get("device_name")
@@ -160,18 +164,27 @@ def from_wear(runtime):
         "behavior": data.get("behavior") if isinstance(data.get("behavior"), dict) else {},
         "wellness": data.get("wellness") if isinstance(data.get("wellness"), dict) else {},
     }
-    return levels, charging, name[:64], in_case, ear, settings, extras
+    return levels, charging, name[:64], in_case, ear, settings, extras, online, busy
 
 
 def main():
     runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
     wear = from_wear(runtime)
     if wear is not None:
-        levels, charging, name, in_case, ear, settings, extras = wear
+        levels, charging, name, in_case, ear, settings, extras, online, busy = wear
 
-        # The case has no radio: a bud inside it is the only relay for its
-        # level and charging state. Keep the last known values otherwise.
+        # Keep the last known levels while the channel is unavailable. The
+        # case has no radio: a bud inside it is the only relay for its level
+        # and charging state.
         cache = load_cache(runtime)
+        for key in ("left", "right"):
+            if levels.get(key) is None:
+                remembered = pct(cache.get(key))
+                if remembered is not None:
+                    levels[key] = remembered
+            else:
+                cache[key] = levels[key]
+
         if levels.get("case") is None:
             remembered = pct(cache.get("case"))
             if remembered is not None:
@@ -180,7 +193,7 @@ def main():
         else:
             cache["case"] = levels["case"]
             cache["case_charging"] = charging.get("case", False)
-            save_cache(runtime, cache)
+        save_cache(runtime, cache)
 
         case_stale = levels.get("case") is not None and not (
             in_case.get("left") or in_case.get("right")
@@ -207,7 +220,8 @@ def main():
             "history": extras["history"],
             "behavior": extras["behavior"],
             "wellness": extras["wellness"],
-            "online": True,
+            "online": online,
+            "channelBusy": busy,
             "name": name,
         }
         print(json.dumps(result, separators=(",", ":")))

@@ -73,6 +73,7 @@ struct Shared {
     left_in_case: bool,
     right_in_case: bool,
     online: bool,
+    channel_busy: bool,
     last_pause: Option<Instant>,
     settle_until: Option<Instant>,
     auto_paused: bool,
@@ -129,6 +130,7 @@ impl Shared {
             "mac": self.mac,
             "device_name": DEVICE_NAME,
             "online": self.online,
+            "channel_busy": self.channel_busy,
             "timestamp_ms": now,
             "left": self.left,
             "right": self.right,
@@ -689,6 +691,7 @@ async fn main() -> Result<()> {
 
         connected.store(false, Ordering::Relaxed);
         shared.online = false;
+        shared.channel_busy = false;
         shared.write_state();
         tokio::time::sleep(RETRY_DELAY).await;
     }
@@ -701,7 +704,7 @@ async fn run_connection(
     commands: &mut mpsc::Receiver<BrokerRequest>,
     connected: &AtomicBool,
 ) -> Result<()> {
-    let stream = connect_maestro_rfcomm(device, profile).await?;
+    let stream = connect_maestro_rfcomm(device, profile, shared).await?;
     let stream = Codec::new().wrap(stream);
 
     let mut client = Client::new(stream);
@@ -799,20 +802,42 @@ async fn run_connection(
     }
 }
 
-async fn connect_maestro_rfcomm(device: &Device, profile: &mut ProfileHandle) -> Result<Stream> {
-    let connect = connect_profile(device);
+async fn connect_maestro_rfcomm(
+    device: &Device,
+    profile: &mut ProfileHandle,
+    shared: &mut Shared,
+) -> Result<Stream> {
+    let connect = connect_profile(device, shared);
     let accept = accept_profile(profile, device.address());
 
     let (_, stream) = tokio::try_join!(connect, accept)?;
     Ok(stream)
 }
 
-async fn connect_profile(device: &Device) -> Result<()> {
+async fn connect_profile(device: &Device, shared: &mut Shared) -> Result<()> {
     loop {
         match tokio::time::timeout(CONNECT_TIMEOUT, device.connect_profile(&maestro::UUID)).await {
-            Ok(Ok(())) => return Ok(()),
-            Ok(Err(error)) => tracing::warn!(?error, "Maestro profile connect failed; retrying"),
-            Err(_) => tracing::warn!("Maestro profile connect timed out; retrying"),
+            Ok(Ok(())) => {
+                shared.channel_busy = false;
+                shared.write_state();
+                return Ok(());
+            }
+            Ok(Err(error)) => {
+                let debug = format!("{error:?}").to_lowercase();
+                shared.channel_busy = debug.contains("busy")
+                    || debug.contains("inprogress")
+                    || debug.contains("in progress")
+                    || debug.contains("resource");
+                shared.write_state();
+                tracing::warn!(?error, "Maestro profile connect failed; retrying");
+            }
+            Err(_) => {
+                // A pending connect usually means another host (the phone)
+                // holds the single Maestro RFCOMM channel.
+                shared.channel_busy = true;
+                shared.write_state();
+                tracing::warn!("Maestro profile connect timed out; retrying");
+            }
         }
         tokio::time::sleep(RETRY_DELAY).await;
     }
