@@ -1,0 +1,19 @@
+{
+  "$schema": "https://raw.githubusercontent.com/omarchy/omarchy/main/schemas/plugin.json",
+  "schemaVersion": 1,
+  "id": "weston.pixelbuds",
+  "name": "Pixel Buds Battery",
+  "version": "1.0.0",
+  "author": "weston",
+  "license": "MIT",
+  "description": "Left bud, right bud and charging case battery levels for Google Pixel Buds in the Omarchy bar.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "Pixel Buds Battery",
+    "description": "Shows left bud, right bud and case battery in the bar; click for a detailed popup. Requires the pbwatch service.",
+    "category": "Devices",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

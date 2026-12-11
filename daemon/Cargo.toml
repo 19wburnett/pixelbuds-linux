@@ -1,0 +1,15 @@
+[package]
+name = "pixelbuds-wear"
+version = "0.1.0"
+edition = "2024"
+description = "Pixel Buds wear detection: pause media when the buds leave your ears"
+
+[dependencies]
+anyhow = "1"
+bluer = { version = "0.17.3", features = ["bluetoothd", "rfcomm"] }
+futures = "0.3"
+maestro = { git = "https://github.com/qzed/pbpctrl" }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt", "signal", "time"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"

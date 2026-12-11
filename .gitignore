@@ -1,0 +1,10 @@
+# Rust
+daemon/target/
+
+# Python
+__pycache__/
+*.pyc
+
+# Backups and scratch files
+*.bak.*
+*.tmp

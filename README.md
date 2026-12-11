@@ -1,0 +1,34 @@
+# pixelbuds-linux
+
+Linux tooling for Google Pixel Buds Pro 2 on Omarchy: an Omarchy bar widget
+and a small daemon that reads the buds' Maestro protocol connection.
+
+## Layout
+
+- `plugin/` - `weston.pixelbuds`, the Omarchy bar widget (battery, case and
+  wear state for the bar and popup).
+- `daemon/` - `pixelbuds-wear`, the Rust daemon that keeps the single Maestro
+  connection open, pauses/resumes media on in-ear/off-ear events, and
+  publishes battery/placement/wear state for the widget.
+
+The plugin is installed at
+`~/.config/omarchy/plugins/weston.pixelbuds` (a symlink to `plugin/` here).
+The daemon binary is installed at `~/.local/bin/pixelbuds-wear` and runs as
+the `pixelbuds-wear.service` systemd user unit.
+
+## Install
+
+```sh
+./install.sh
+```
+
+Rebuild and reinstall after changing the daemon with the same script.
+
+## Hardware notes
+
+- The case has no Bluetooth radio. Its level and charging state are only
+  visible while at least one bud is inside it; otherwise the widget shows the
+  last known value as `Last seen`.
+- In-ear wear comes from the buds' on-head detection over Maestro
+  (`SubscribeToOobeActions`). The Maestro channel accepts one client, so a
+  phone's Pixel Buds service can temporarily hold it; the daemon retries.
