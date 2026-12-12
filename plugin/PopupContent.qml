@@ -441,6 +441,12 @@ Flickable {
     onToggled: function(value) { root.setSetting("lock_on_removal", value) }
   }
 
+  ToggleRow {
+    label: root.t("healAudio")
+    checked: root.behaviorBool("heal_audio", false)
+    onToggled: function(value) { root.setSetting("heal_audio", value) }
+  }
+
   Row {
     width: parent.width
     spacing: Style.space(8)
@@ -501,6 +507,24 @@ Flickable {
       text: (root.wellness.db === undefined || root.wellness.db === null)
         ? root.t("noReading")
         : root.t("liveDb").arg(Number(root.wellness.db).toFixed(1))
+      color: Util.alpha(Commons.Color.popups.text, 0.8)
+      font.family: Style.font.family
+      font.pixelSize: Style.font.bodySmall
+      wrapMode: Text.Wrap
+    }
+
+    ActionButton {
+      label: root.t("fitTest")
+      onClicked: root.setSetting("eartip", true)
+    }
+
+    Text {
+      width: parent.width
+      visible: root.wellness.eartip !== undefined
+      textFormat: Text.PlainText
+      text: root.wellness.eartip && root.wellness.eartip.length
+        ? root.t("fitResults").arg(root.wellness.eartip.join(", "))
+        : root.t("fitNoResults")
       color: Util.alpha(Commons.Color.popups.text, 0.8)
       font.family: Style.font.family
       font.pixelSize: Style.font.bodySmall

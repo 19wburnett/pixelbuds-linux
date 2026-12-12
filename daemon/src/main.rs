@@ -26,10 +26,13 @@ use futures::StreamExt;
 use maestro::{
     protocol::{
         codec::Codec,
-        types::{HardwareInfo, OobeAction, RuntimeInfo, SoftwareInfo},
+        types::{
+            EartipFitTestResult, HardwareInfo, OobeAction, RuntimeInfo, SoftwareInfo,
+            StartEartipFitTestMsg, SubscribeToEartipFitTestResultsMsg,
+        },
         utils,
     },
-    pwrpc::client::Client,
+    pwrpc::client::{Client, ClientHandle, ServerStreamRpc, UnaryRpc},
     service::{
         DosimeterService, MaestroService,
         settings::{
@@ -85,14 +88,44 @@ struct Shared {
     history: Vec<Value>,
     history_last: Option<Instant>,
     wellness: Option<Value>,
+    notified_left: bool,
+    notified_right: bool,
+    notified_case: bool,
 }
 
 impl Shared {
     fn new(mac: String) -> Self {
-        Self {
+        let mut shared = Self {
             mac,
             behavior: load_behavior(),
             ..Default::default()
+        };
+        shared.restore();
+        shared
+    }
+
+    fn restore(&mut self) {
+        let Ok(text) = std::fs::read_to_string(self.state_path()) else {
+            return;
+        };
+        let Ok(Value::Object(data)) = serde_json::from_str::<Value>(&text) else {
+            return;
+        };
+
+        if let Some(Value::Object(settings)) = data.get("settings") {
+            self.settings = settings.clone();
+        }
+        if let Some(value) = data.get("software").filter(|value| !value.is_null()) {
+            self.software = Some(value.clone());
+        }
+        if let Some(value) = data.get("hardware").filter(|value| !value.is_null()) {
+            self.hardware = Some(value.clone());
+        }
+        if let Some(value) = data.get("wellness").filter(|value| !value.is_null()) {
+            self.wellness = Some(value.clone());
+        }
+        if let Some(Value::Array(history)) = data.get("history") {
+            self.history = history.clone();
         }
     }
 
@@ -167,6 +200,15 @@ impl Shared {
         }
     }
 
+    fn merge_wellness(&mut self, key: &str, value: Value) {
+        let mut map = match self.wellness.take() {
+            Some(Value::Object(map)) => map,
+            _ => serde_json::Map::new(),
+        };
+        map.insert(key.to_owned(), value);
+        self.wellness = Some(Value::Object(map));
+    }
+
     fn apply_runtime(&mut self, info: RuntimeInfo) {
         if let Some(placement) = info.placement {
             self.left_in_case = placement.left_bud_in_case;
@@ -203,6 +245,10 @@ impl Shared {
                 self.history.remove(0);
             }
         }
+
+        notify_low("Left bud", self.left, &mut self.notified_left);
+        notify_low("Right bud", self.right, &mut self.notified_right);
+        notify_low("Charging case", self.case, &mut self.notified_case);
     }
 
     fn apply_action(&mut self, action: OobeAction) {
@@ -271,6 +317,29 @@ impl Shared {
         let _ = Command::new("omarchy").args(["system", "lock"]).spawn();
     }
 
+    fn heal_audio(&self) {
+        if !self.behavior_bool("heal_audio", false) {
+            return;
+        }
+        let mac = self.mac.replace(':', "_").to_uppercase();
+        let Ok(output) = Command::new("pactl").args(["list", "cards", "short"]).output() else {
+            return;
+        };
+        let text = String::from_utf8_lossy(&output.stdout);
+        for line in text.lines() {
+            if !line.to_uppercase().contains(&mac) {
+                continue;
+            }
+            if let Some(card) = line.split_whitespace().next() {
+                let _ = Command::new("pactl")
+                    .args(["set-card-profile", card, "a2dp-sink"])
+                    .spawn();
+                tracing::info!(card, "switched Bluetooth card to A2DP");
+            }
+            break;
+        }
+    }
+
     fn resume_media(&mut self) {
         match Command::new("omarchy-shell")
             .args(["-q", "media", "play"])
@@ -301,6 +370,69 @@ impl Shared {
     }
 }
 
+#[derive(Clone)]
+struct EartipService {
+    client: ClientHandle,
+    channel_id: u32,
+    start: UnaryRpc<StartEartipFitTestMsg, ()>,
+    end: UnaryRpc<StartEartipFitTestMsg, ()>,
+    subscribe: ServerStreamRpc<SubscribeToEartipFitTestResultsMsg, EartipFitTestResult>,
+}
+
+impl EartipService {
+    fn new(client: ClientHandle, channel_id: u32) -> Self {
+        Self {
+            client,
+            channel_id,
+            start: UnaryRpc::new("maestro_pw.EartipFitTest/StartTest"),
+            end: UnaryRpc::new("maestro_pw.EartipFitTest/EndTest"),
+            subscribe: ServerStreamRpc::new("maestro_pw.EartipFitTest/SubscribeToResults"),
+        }
+    }
+
+    async fn run(&mut self) -> Result<Vec<String>> {
+        self.start
+            .call(&mut self.client, self.channel_id, 0, StartEartipFitTestMsg {})?
+            .result()
+            .await
+            .context("failed to start eartip fit test")?;
+
+        let mut call = self.subscribe.call(
+            &mut self.client,
+            self.channel_id,
+            0,
+            SubscribeToEartipFitTestResultsMsg {},
+        )?;
+        let mut results = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(8);
+
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            match tokio::time::timeout(remaining, call.stream().next()).await {
+                Ok(Some(Ok(result))) => results.push(format!("{result:?}")),
+                Ok(Some(Err(error))) => {
+                    results.push(format!("error: {error}"));
+                    break;
+                }
+                Ok(None) => break,
+                Err(_) => break,
+            }
+        }
+        let _ = call.cancel_and_wait().await;
+
+        if let Ok(mut call) =
+            self.end
+                .call(&mut self.client, self.channel_id, 0, StartEartipFitTestMsg {})
+        {
+            let _ = call.result().await;
+        }
+        Ok(results)
+    }
+}
+
 fn runtime_dir() -> PathBuf {
     std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
@@ -324,6 +456,7 @@ fn load_behavior() -> serde_json::Map<String, Value> {
     behavior.insert("resume_on_insert".to_owned(), json!(true));
     behavior.insert("mute_on_removal".to_owned(), json!(false));
     behavior.insert("lock_on_removal".to_owned(), json!(false));
+    behavior.insert("heal_audio".to_owned(), json!(false));
 
     if let Ok(text) = std::fs::read_to_string(config_path()) {
         if let Ok(Value::Object(saved)) = serde_json::from_str::<Value>(&text) {
@@ -335,6 +468,25 @@ fn load_behavior() -> serde_json::Map<String, Value> {
         }
     }
     behavior
+}
+
+fn notify_low(name: &str, level: Option<i32>, notified: &mut bool) {
+    let Some(level) = level else {
+        return;
+    };
+    if level <= 15 && !*notified {
+        *notified = true;
+        let _ = Command::new("notify-send")
+            .args([
+                "-a",
+                "Pixel Buds",
+                "Pixel Buds",
+                &format!("{name} is at {level}%"),
+            ])
+            .spawn();
+    } else if level > 20 {
+        *notified = false;
+    }
 }
 
 fn now_ms() -> u64 {
@@ -589,6 +741,7 @@ async fn measure_wellness(dosimeter: &mut DosimeterService) -> Result<Value> {
 async fn handle_command(
     service: &mut MaestroService,
     dosimeter: &mut DosimeterService,
+    eartip: &mut EartipService,
     shared: &mut Shared,
     name: String,
     value: Option<Value>,
@@ -600,7 +753,8 @@ async fn handle_command(
     if name == "dosimeter" {
         return match measure_wellness(dosimeter).await {
             Ok(wellness) => {
-                shared.wellness = Some(wellness.clone());
+                let db = wellness.get("db").cloned().unwrap_or(Value::Null);
+                shared.merge_wellness("db", db);
                 shared.write_state();
                 json!({"ok": true, "wellness": wellness})
             }
@@ -608,9 +762,20 @@ async fn handle_command(
         };
     }
 
+    if name == "eartip" {
+        return match eartip.run().await {
+            Ok(results) => {
+                shared.merge_wellness("eartip", json!(results));
+                shared.write_state();
+                json!({"ok": true, "results": results})
+            }
+            Err(error) => json!({"ok": false, "error": error.to_string()}),
+        };
+    }
+
     if matches!(
         name.as_str(),
-        "resume_on_insert" | "mute_on_removal" | "lock_on_removal"
+        "resume_on_insert" | "mute_on_removal" | "lock_on_removal" | "heal_audio"
     ) {
         if let Some(value) = value {
             shared.behavior.insert(name.clone(), value);
@@ -714,11 +879,13 @@ async fn run_connection(
         .context("failed to resolve Maestro channel")?;
 
     let mut dosimeter = DosimeterService::new(handle.clone(), channel);
+    let mut eartip = EartipService::new(handle.clone(), channel);
     let mut service = MaestroService::new(handle, channel);
 
     shared.online = true;
     shared.write_state();
     connected.store(true, Ordering::Relaxed);
+    shared.heal_audio();
     tracing::info!("connected; listening for wear events");
 
     // The client task drives all Maestro I/O. Keeping it separate means a
@@ -792,7 +959,7 @@ async fn run_connection(
                 }
                 command = commands.recv() => {
                     if let Some(BrokerRequest { name, value, reply }) = command {
-                        let response = handle_command(&mut service, &mut dosimeter, shared, name, value).await;
+                        let response = handle_command(&mut service, &mut dosimeter, &mut eartip, shared, name, value).await;
                         let _ = reply.send(response);
                     }
                 }
@@ -851,4 +1018,48 @@ async fn accept_profile(handle: &mut ProfileHandle, address: Address) -> Result<
         request.reject(ReqError::Rejected);
     }
     bail!("Maestro profile terminated without a connection request")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anc_names_round_trip() {
+        for name in ["off", "active", "aware", "adaptive"] {
+            assert_eq!(parse_anc(name).as_str(), name);
+        }
+    }
+
+    #[test]
+    fn eq_setting_round_trips() {
+        let setting = setting_value("eq", json!([-1.0, 0.5, 1.0, 2.5, 6.0])).unwrap();
+        let (name, value) = setting_to_json(&setting);
+        assert_eq!(name, "eq");
+        assert_eq!(value, json!([-1.0, 0.5, 1.0, 2.5, 6.0]));
+    }
+
+    #[test]
+    fn boolean_setting_round_trips() {
+        let setting = setting_value("multipoint", json!(true)).unwrap();
+        let (name, value) = setting_to_json(&setting);
+        assert_eq!(name, "multipoint");
+        assert_eq!(value, json!(true));
+    }
+
+    #[test]
+    fn gesture_setting_round_trips() {
+        let setting =
+            setting_value("gesture_control", json!({"left": "anc", "right": "assistant"}))
+                .unwrap();
+        let (name, value) = setting_to_json(&setting);
+        assert_eq!(name, "gesture_control");
+        assert_eq!(value, json!({"left": "anc", "right": "assistant"}));
+    }
+
+    #[test]
+    fn unknown_setting_is_rejected() {
+        assert!(setting_value("nope", json!(1)).is_err());
+        assert!(setting_id("nope").is_err());
+    }
 }

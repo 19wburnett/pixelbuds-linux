@@ -16,6 +16,20 @@ The plugin is installed at
 The daemon binary is installed at `~/.local/bin/pixelbuds-wear` and runs as
 the `pixelbuds-wear.service` systemd user unit.
 
+## Features
+
+- Wear detection: pause on bud removal, resume on reinsertion.
+- Battery, charging, case placement, last-seen case state and history graph.
+- Device info: firmware versions and serial numbers.
+- Sound controls: ANC mode, 5-band EQ, balance, mono, volume EQ.
+- Controls: multipoint, in-ear detection, speech detection, volume alerts,
+  gestures and per-bud hold action.
+- Wellness: live dB reading and eartip fit test.
+- Persisted behaviors: resume on insert, mute mic / lock screen on removal,
+  switch to A2DP on connect.
+
+An AUR-style PKGBUILD lives in `packaging/`.
+
 ## Control socket
 
 The daemon also listens on `$XDG_RUNTIME_DIR/pixelbuds-wear.sock` so the

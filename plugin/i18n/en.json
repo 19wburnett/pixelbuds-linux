@@ -49,5 +49,9 @@
   "historyEmpty": "Collecting battery history…",
   "resumeOnInsert": "Resume when inserted",
   "muteOnRemoval": "Mute mic on removal",
-  "lockOnRemoval": "Lock screen on removal"
+  "lockOnRemoval": "Lock screen on removal",
+  "healAudio": "Switch to A2DP on connect",
+  "fitTest": "Eartip fit test",
+  "fitResults": "Results: %1",
+  "fitNoResults": "No results reported"
 }
