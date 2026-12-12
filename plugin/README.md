@@ -10,9 +10,8 @@ message that `pbwatch` reads — that message's case byte is always `0xff`
 ("unknown"). The phone reads the case from a separate RFCOMM channel, the
 Maestro `SubscribeRuntimeInfo` stream. `pbpctrl` speaks that protocol.
 
-- Primary: `/home/user/.local/bin/pbpctrl --device AA:BB:CC:DD:EE:FF show battery`
-  (built from git with `cargo update -p bluer`; the AUR package fails to build on
-  Rust 1.100 because of its pinned old `bluer`).
+- Primary: `pbpctrl --device <mac> show battery` (built from git with
+  `cargo update -p bluer`; a pinned old `bluer` may not build on newer Rust).
 - Fallback: `pbwatch` state file at `$XDG_RUNTIME_DIR/pbwatch/state-<mac>.json`
   for left/right when `pbpctrl` is unavailable. Its service lives at
   `~/.config/systemd/user/pbwatch.service` and runs with `--no-notify`.
@@ -26,7 +25,7 @@ The buds do expose in-ear wear over the Maestro protocol: its OOBE action
 stream reports `LEFT_ON_HEAD`, `LEFT_OFF_HEAD`, `RIGHT_ON_HEAD` and
 `RIGHT_OFF_HEAD` (on-head detection is the buds' `ohd` setting).
 
-The `pixelbuds-wear` daemon (source in `~/Projects/pixelbuds-linux/daemon`) keeps the
+The `pixelbuds-wear` daemon (source in `daemon/` of this repo) keeps the
 Maestro connection open, calls `omarchy-shell media pause` when a bud leaves
 an ear, and publishes battery/placement/wear state to
 `$XDG_RUNTIME_DIR/pixelbuds-wear.json`. `battery.py` reads that file first, so
@@ -47,7 +46,8 @@ off, or out of range), using the shell's `Quickshell.Bluetooth` and
 `Quickshell.Services.Mpris` services. Two properties can be overridden in the
 `weston.pixelbuds` entry in `~/.config/omarchy/shell.json`:
 
-- `budAddress` (default `AA:BB:CC:DD:EE:FF`) - which Bluetooth device to watch
+- `budAddress` - optional Bluetooth address override; by default the widget
+  uses the address reported by the daemon
 - `pauseOnDisconnect` (default `true`) - set to `false` to turn disconnect pausing off
 
 ## Notes

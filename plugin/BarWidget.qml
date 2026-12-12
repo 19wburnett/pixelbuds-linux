@@ -41,13 +41,16 @@ BarWidget {
   // Pause media when the buds disconnect (put back in the case, powered off,
   // out of range). The buds' in-ear wear sensor is not exposed over BlueZ,
   // so disconnect is the closest signal Linux gets to "headphones removed".
-  property string budAddress: "AA:BB:CC:DD:EE:FF"
+  property string budAddress: ""
+  property string stateMac: ""
+  property bool daemonRunning: true
   property bool pauseOnDisconnect: true
   property bool budsWereConnected: false
 
   readonly property var budsDevice: {
     var list = Bluetooth.devices ? Bluetooth.devices.values : []
-    var wanted = String(root.budAddress).toUpperCase()
+    var wanted = String(root.budAddress || root.stateMac).toUpperCase()
+    if (!wanted) return null
     for (var i = 0; i < list.length; i++) {
       if (String(list[i].address || "").toUpperCase() === wanted) return list[i]
     }
@@ -135,6 +138,8 @@ BarWidget {
     root.caseCharging = parsed.caseCharging === true
     root.caseStale = parsed.caseStale === true
     root.channelBusy = parsed.channelBusy === true
+    root.stateMac = typeof parsed.mac === "string" ? parsed.mac : ""
+    root.daemonRunning = parsed.daemon !== false
     root.settings = (parsed.settings && typeof parsed.settings === "object") ? parsed.settings : ({})
     root.behavior = (parsed.behavior && typeof parsed.behavior === "object") ? parsed.behavior : ({})
     root.software = (parsed.software && typeof parsed.software === "object") ? parsed.software : ({})
@@ -162,6 +167,8 @@ BarWidget {
     root.caseCharging = false
     root.caseStale = false
     root.channelBusy = false
+    root.stateMac = ""
+    root.daemonRunning = true
     root.settings = ({})
     root.behavior = ({})
     root.software = ({})
@@ -337,6 +344,7 @@ BarWidget {
       rightInEar: root.rightInEar
       settings: root.settings
       channelBusy: root.channelBusy
+      daemonRunning: root.daemonRunning
       behavior: root.behavior
       software: root.software
       hardware: root.hardware

@@ -27,6 +27,7 @@ Flickable {
   property bool leftInEar: false
   property bool rightInEar: false
   property bool channelBusy: false
+  property bool daemonRunning: true
   property var settings: ({})
   property var behavior: ({})
   property var software: ({})
@@ -392,6 +393,17 @@ Flickable {
   }
 
   AccordionSection { title: root.t("controls")
+
+  Text {
+    width: parent.width
+    visible: !root.daemonRunning
+    textFormat: Text.PlainText
+    text: root.t("daemonMissing")
+    color: Commons.Color.warning
+    font.family: Style.font.family
+    font.pixelSize: Style.font.bodySmall
+    wrapMode: Text.Wrap
+  }
 
   ToggleRow {
     label: root.t("inEarDetection")

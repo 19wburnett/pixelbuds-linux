@@ -53,5 +53,6 @@
   "healAudio": "Switch to A2DP on connect",
   "fitTest": "Eartip fit test",
   "fitResults": "Results: %1",
-  "fitNoResults": "No results reported"
+  "fitNoResults": "No results reported",
+  "daemonMissing": "Controls need the pixelbuds-wear daemon running"
 }

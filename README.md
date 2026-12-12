@@ -48,11 +48,31 @@ Supported settings: `anc`, `eq`, `balance`, `mono`, `multipoint`, `ohd`,
 
 ## Install
 
+For development, from a checkout:
+
 ```sh
 ./install.sh
 ```
 
 Rebuild and reinstall after changing the daemon with the same script.
+
+For a release install, add the widget through Omarchy's git-based plugin
+installer (`omarchy plugin add <git-url>`) and install the daemon from the
+AUR package or build it with `cargo build --release --manifest-path
+daemon/Cargo.toml`.
+
+## Configuration
+
+The daemon picks a paired Bluetooth device whose name contains "Pixel Buds".
+To pin a specific device, set its address in
+`~/.config/pixelbuds-wear/config.json`:
+
+```json
+{"mac": "AA:BB:CC:DD:EE:FF"}
+```
+
+`PIXELBUDS_MAC` overrides the file. The widget saves its behavior toggles
+(resume on insert, mute/lock on removal, A2DP healing) in the same file.
 
 ## Hardware notes
 

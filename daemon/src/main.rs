@@ -48,7 +48,6 @@ use tokio::{
     sync::{mpsc, oneshot},
 };
 
-const DEFAULT_MAC: &str = "AA:BB:CC:DD:EE:FF";
 const DEVICE_NAME: &str = "Pixel Buds Pro 2";
 const STATE_NAME: &str = "pixelbuds-wear.json";
 const SOCKET_NAME: &str = "pixelbuds-wear.sock";
@@ -139,7 +138,9 @@ impl Shared {
     fn save_behavior(&self) {
         let path = config_path();
         let tmp = path.with_extension("json.tmp");
-        let Ok(bytes) = serde_json::to_vec(&Value::Object(self.behavior.clone())) else {
+        let mut values = self.behavior.clone();
+        values.insert("mac".to_owned(), json!(self.mac));
+        let Ok(bytes) = serde_json::to_vec(&Value::Object(values)) else {
             return;
         };
         if std::fs::create_dir_all(config_path().parent().unwrap_or(&path)).is_err() {
@@ -443,12 +444,36 @@ fn socket_path() -> PathBuf {
     runtime_dir().join(SOCKET_NAME)
 }
 
-fn config_path() -> PathBuf {
+fn config_dir() -> PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
         .unwrap_or_else(|| PathBuf::from("/tmp"));
-    base.join("pixelbuds-wear").join("behavior.json")
+    base.join("pixelbuds-wear")
+}
+
+fn config_path() -> PathBuf {
+    config_dir().join("config.json")
+}
+
+fn legacy_config_path() -> PathBuf {
+    config_dir().join("behavior.json")
+}
+
+fn read_config_text() -> Option<String> {
+    std::fs::read_to_string(config_path())
+        .ok()
+        .or_else(|| std::fs::read_to_string(legacy_config_path()).ok())
+}
+
+fn configured_mac() -> Option<String> {
+    let text = read_config_text()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    value
+        .get("mac")
+        .and_then(Value::as_str)
+        .filter(|mac| !mac.is_empty())
+        .map(str::to_owned)
 }
 
 fn load_behavior() -> serde_json::Map<String, Value> {
@@ -458,10 +483,10 @@ fn load_behavior() -> serde_json::Map<String, Value> {
     behavior.insert("lock_on_removal".to_owned(), json!(false));
     behavior.insert("heal_audio".to_owned(), json!(false));
 
-    if let Ok(text) = std::fs::read_to_string(config_path()) {
+    if let Some(text) = read_config_text() {
         if let Ok(Value::Object(saved)) = serde_json::from_str::<Value>(&text) {
             for (key, value) in saved {
-                if behavior.contains_key(&key) {
+                if behavior.contains_key(&key) || key == "mac" {
                     behavior.insert(key, value);
                 }
             }
@@ -810,17 +835,41 @@ async fn handle_command(
     }
 }
 
-fn bud_address() -> Result<Address> {
-    let value = std::env::var("PIXELBUDS_MAC").unwrap_or_else(|_| DEFAULT_MAC.to_owned());
-    Address::from_str(&value).with_context(|| format!("invalid Pixel Buds address: {value}"))
+async fn bud_address(session: &Session) -> Result<Address> {
+    if let Ok(value) = std::env::var("PIXELBUDS_MAC") {
+        return Address::from_str(&value)
+            .with_context(|| format!("invalid Pixel Buds address: {value}"));
+    }
+    if let Some(value) = configured_mac() {
+        return Address::from_str(&value)
+            .with_context(|| format!("invalid Pixel Buds address: {value}"));
+    }
+
+    let adapter = session
+        .default_adapter()
+        .await
+        .context("no Bluetooth adapter available")?;
+    for address in adapter.device_addresses().await? {
+        let device = adapter.device(address)?;
+        if !device.is_paired().await.unwrap_or(false) {
+            continue;
+        }
+        let alias = device.alias().await.unwrap_or_default();
+        if alias.to_lowercase().contains("pixel buds") {
+            tracing::info!(%address, "discovered Pixel Buds");
+            return Ok(address);
+        }
+    }
+
+    bail!("no Pixel Buds found; set \"mac\" in ~/.config/pixelbuds-wear/config.json")
 }
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt().with_target(false).init();
 
-    let address = bud_address()?;
     let session = Session::new().await.context("failed to open Bluetooth session")?;
+    let address = bud_address(&session).await?;
     let adapter = session
         .default_adapter()
         .await

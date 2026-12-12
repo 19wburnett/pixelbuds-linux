@@ -23,16 +23,36 @@ MAX_FILE = 64 * 1024
 CACHE_NAME = "pixelbuds-last.json"
 WEAR_NAME = "pixelbuds-wear.json"
 WEAR_MAX_AGE = 30
-BUD_MAC = "AA:BB:CC:DD:EE:FF"
 PBPCTRL_ARGS = ["show", "battery"]
 LINE = re.compile(r"^(case|left bud|right bud):\s+(\d{1,3})%\s+\((charging|not charging|unknown)\)\s*$")
 KEYS = {"case": "case", "left bud": "left", "right bud": "right"}
+
+
+def bud_mac():
+    value = os.environ.get("PIXELBUDS_MAC")
+    if value:
+        return value
+    base = os.path.expanduser("~/.config/pixelbuds-wear")
+    for name in ("config.json", "behavior.json"):
+        try:
+            with open(os.path.join(base, name), "r", encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        mac = data.get("mac") if isinstance(data, dict) else None
+        if isinstance(mac, str) and mac:
+            return mac
+    return None
 
 
 def pct(value):
     if isinstance(value, bool) or not isinstance(value, int):
         return None
     return value if 0 <= value <= 100 else None
+
+
+def daemon_running(runtime):
+    return os.path.exists(os.path.join(runtime, "pixelbuds-wear.sock"))
 
 
 def load_cache(runtime):
@@ -63,9 +83,11 @@ def from_pbpctrl(runtime):
     binary = shutil.which("pbpctrl")
     if not binary:
         return None
+    mac = bud_mac()
+    args = [binary] + (["--device", mac] if mac else []) + PBPCTRL_ARGS
     try:
         result = subprocess.run(
-            ["/usr/bin/timeout", "6", binary, "--device", BUD_MAC] + PBPCTRL_ARGS,
+            ["/usr/bin/timeout", "6"] + args,
             capture_output=True, text=True, timeout=8,
         )
     except (OSError, subprocess.SubprocessError):
@@ -163,6 +185,7 @@ def from_wear(runtime):
         "history": data.get("history") if isinstance(data.get("history"), list) else [],
         "behavior": data.get("behavior") if isinstance(data.get("behavior"), dict) else {},
         "wellness": data.get("wellness") if isinstance(data.get("wellness"), dict) else {},
+        "mac": data.get("mac") if isinstance(data.get("mac"), str) else "",
     }
     return levels, charging, name[:64], in_case, ear, settings, extras, online, busy
 
@@ -220,6 +243,8 @@ def main():
             "history": extras["history"],
             "behavior": extras["behavior"],
             "wellness": extras["wellness"],
+            "mac": extras["mac"],
+            "daemon": daemon_running(runtime),
             "online": online,
             "channelBusy": busy,
             "name": name,
@@ -248,6 +273,8 @@ def main():
             "leftInCase": False,
             "rightInCase": False,
             "caseInCase": False,
+            "mac": bud_mac() or "",
+            "daemon": daemon_running(runtime),
             "online": False,
             "name": "Pixel Buds Pro 2",
         }
@@ -281,6 +308,8 @@ def main():
         "leftInCase": in_case["left"],
         "rightInCase": in_case["right"],
         "caseInCase": in_case["case"],
+        "mac": bud_mac() or "",
+        "daemon": daemon_running(runtime),
         "online": online,
         "name": name,
     }
