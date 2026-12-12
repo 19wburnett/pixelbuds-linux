@@ -2,13 +2,9 @@ post_install() {
   cat <<'EOF'
 The daemon is installed as pixelbuds-wear.service (systemd user unit).
 
-The Omarchy plugin lives in /usr/share/pixelbuds-linux/plugin. Link it in:
+The Omarchy bar widget is distributed separately:
 
-  mkdir -p ~/.config/omarchy/plugins
-  ln -sfn /usr/share/pixelbuds-linux/plugin \
-    ~/.config/omarchy/plugins/weston.pixelbuds
-
-Then reload the shell (omarchy restart shell) and enable the widget.
+  omarchy plugin add https://github.com/19wburnett/omarchy-pixelbuds --enable
 EOF
 }
 

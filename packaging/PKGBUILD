@@ -30,12 +30,5 @@ package() {
   install -Dm755 daemon/target/release/pixelbuds-wear "$pkgdir/usr/bin/pixelbuds-wear"
   install -Dm644 daemon/pixelbuds-wear.service \
     "$pkgdir/usr/lib/systemd/user/pixelbuds-wear.service"
-
-  install -d "$pkgdir/usr/share/pixelbuds-linux/plugin"
-  install -m644 plugin/*.qml plugin/*.json plugin/*.py plugin/manifest.json \
-    "$pkgdir/usr/share/pixelbuds-linux/plugin/"
-  install -m644 plugin/i18n/en.json \
-    "$pkgdir/usr/share/pixelbuds-linux/plugin/i18n/en.json"
-
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
